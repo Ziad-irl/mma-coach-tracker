@@ -14,14 +14,23 @@ from . import db
 
 # Deletion order respects foreign keys (sales/subscriptions point at charges).
 TABLES = ("attendance", "sales", "subscriptions", "payments", "charges",
-          "products", "plans", "members")
+          "products", "plans", "members", "expenses")
 
-PLANS = (("Monthly", 30, 600), ("3 Months", 90, 1600), ("Kids monthly", 30, 400))
+PLANS = (  # name, days, price, sessions (None = unlimited)
+    ("Monthly", 30, 600, None), ("3 Months", 90, 1600, None),
+    ("Kids monthly", 30, 400, None), ("8 sessions", 30, 450, 8),
+    ("12 sessions", 45, 650, 12), ("Single session", 1, 80, 1),
+)
 
-PRODUCTS = (  # name, price, stock left after the sample sales
-    ("Gloves 12oz", 850, 6), ("Gloves 16oz", 950, 3), ("Shin guards", 600, 4),
-    ("Rash guard", 450, 9), ("Mouth guard", 120, 22), ("Hand wraps", 90, 2),
-    ("MMA shorts", 400, 0),
+PRODUCTS = (  # name, price, cost, stock left after the sample sales
+    ("Gloves 12oz", 850, 600, 6), ("Gloves 16oz", 950, 680, 3), ("Shin guards", 600, 420, 4),
+    ("Rash guard", 450, 300, 9), ("Mouth guard", 120, 60, 22), ("Hand wraps", 90, 45, 2),
+    ("MMA shorts", 400, 0, 0),  # cost unknown: left out of the profit figure
+)
+
+MONTHLY_EXPENSES = (  # category, amount range, day of the month
+    (u"Rent", (3000, 3000), 1), (u"Electricity & water", (380, 720), 5),
+    (u"Salaries", (2500, 2500), 28),
 )
 
 NAMES = (
@@ -69,7 +78,8 @@ def seed(store, seed_value=7):
     conn = store.conn
     store.set_setting("currency", store.get_setting("currency") or "EGP")
 
-    plans = [store.add_plan(name, days, price) for name, days, price in PLANS]
+    plans = [store.add_plan(name, days, price, sessions)
+             for name, days, price, sessions in PLANS]
     with conn:
         conn.execute("DELETE FROM plans WHERE id NOT IN (%s)" % ",".join(map(str, plans)))
 
@@ -84,6 +94,7 @@ def seed(store, seed_value=7):
         member_ids.append(_seed_member(store, rng, today, now, name, profile, plans))
 
     _seed_sales(store, rng, today, member_ids)
+    _seed_expenses(store, rng, today)
     store.add_charge(member_ids[2], 200, u"Borrowed for transport", today - datetime.timedelta(days=9))
     store.add_charge(member_ids[11], 350, u"Old balance from last season",
                      today - datetime.timedelta(days=60))
@@ -108,7 +119,12 @@ def _seed_member(store, rng, today, now, name, profile, plans):
         return member_id
 
     # Build the subscription chain backwards from its final end date.
-    plan_id = rng.choice(plans[:2]) if "Kids" not in notes else plans[2]
+    if "Kids" in notes:
+        plan_id = plans[2]
+    elif rng.random() < 0.3:
+        plan_id = rng.choice(plans[3:5])  # a session package
+    else:
+        plan_id = rng.choice(plans[:2])
     plan = store.get_plan(plan_id)
     # Cap it so the latest subscription has already started.
     final_end = today + _days(min(rng.randint(*end_range), plan["days"] - 1))
@@ -135,7 +151,7 @@ def _seed_member(store, rng, today, now, name, profile, plans):
             store.conn.execute("UPDATE charges SET on_date = ? WHERE id = ?",
                                (min(start, today).isoformat(), sub["charge_id"]))
         if paid > 0:
-            store.add_payment(member_id, paid, min(start, today), plan["name"])
+            store.add_payment(member_id, paid, min(start, today), plan["name"], "sub")
 
     # Attendance: from the first subscription to when they stopped coming.
     first_day = max(min(chain), today - _days(150))
@@ -166,13 +182,14 @@ def _seed_member(store, rng, today, now, name, profile, plans):
         store.conn.executemany(
             "INSERT OR IGNORE INTO attendance(member_id, on_date, checked_at) VALUES (?, ?, ?)",
             rows)
+        store._recalc(member_id)  # visits use up package sessions
     return member_id
 
 
 def _seed_sales(store, rng, today, member_ids):
     products = []
-    for name, price, _left in PRODUCTS:
-        products.append(store.add_product(name, price, 100))
+    for name, price, cost, _left in PRODUCTS:
+        products.append(store.add_product(name, price, 100, cost))
     for _ in range(28):
         product_id = rng.choice(products)
         price = store.get_product(product_id)["price"]
@@ -195,5 +212,22 @@ def _seed_sales(store, rng, today, member_ids):
                         "UPDATE payments SET on_date = ? WHERE id = "
                         "(SELECT MAX(id) FROM payments WHERE member_id = ?)",
                         (when, member_id))
-    for (name, price, left), product_id in zip(PRODUCTS, products):
-        store.update_product(product_id, name, price, left)
+    for (name, price, cost, left), product_id in zip(PRODUCTS, products):
+        store.update_product(product_id, name, price, left, cost)
+
+
+def _seed_expenses(store, rng, today):
+    """Twelve months of rent, bills and salaries, plus a few one-offs."""
+    index = today.year * 12 + today.month - 1
+    for i in range(index - 11, index + 1):
+        year, month = divmod(i, 12)
+        for category, (low, high), day in MONTHLY_EXPENSES:
+            when = datetime.date(year, month + 1, day)
+            if when <= today:
+                store.add_expense(when, category, rng.randint(low // 10, high // 10) * 10)
+    for days_ago, category, amount, note in (
+            (75, u"Equipment stock", 6800, u"Gloves and shin guards"),
+            (40, u"Maintenance", 950, u"Mat repair"),
+            (18, u"Cleaning", 300, u""),
+            (6, u"Equipment stock", 1500, u"Mouth guards and hand wraps")):
+        store.add_expense(today - _days(days_ago), category, amount, note)

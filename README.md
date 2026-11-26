@@ -2,10 +2,12 @@
 
 A small, fast desktop app for an MMA coach to keep track of:
 
-- **Member subscriptions**: monthly or custom plans, with expiry dates and renewals
-- **Equipment sales**: gloves, shin guards, rash guards, and so on, with stock
+- **Member subscriptions**: monthly, custom or session packages ("12 sessions in 45 days"),
+  with expiry dates, renewals and freezes
+- **Equipment sales**: gloves, shin guards, rash guards, and so on, with stock and profit
 - **Debts**: what each player still owes, and every payment they make
 - **Attendance**: who trained today, how often each player comes, and who stopped coming
+- **Income and expenses**: money in and out for any period, and net profit
 
 It is built for **old hardware**: a 32-bit PC running Windows 7. It opens in
 about a second and uses about 25 MB of RAM. The interface works in **English
@@ -15,13 +17,14 @@ and Arabic** (right-to-left), and you can switch between them in Settings.
 
 | Tab | What it does |
 |---|---|
-| Dashboard | Check-ins today, active and unsubscribed counts, total debt, income today and this month. Charts of check-ins over the last 30 days and income over 12 months. Lists of members expired or ending within 7 days, and subscribed members who haven't trained in 14+ days. Click a card to jump to that list |
-| Attendance | Front-desk check-in: type part of a name or phone and press Enter. A coloured banner confirms it with this month's and this week's visit count, and warns in orange or red if the subscription is ending or expired or the player owes money. Shows today's check-ins (with undo) and this month's top attendees |
-| Members | Search by name or phone, filter by All / Active / Ending soon / Owes money / Not training. Shows visits in the last 30 days and last visit. Add, archive or delete members. Double-click a member to open their account. Right-click for quick actions |
-| Member window | Coloured initials, status and balance. Attendance stats: last 7 days, this month, last 30 days, average per week, weekly streak, last visit. A month calendar (green = trained, blue = subscribed) where clicking a day adds or removes a visit. Subscriptions and account history tabs |
-| Equipment | Products with price and stock. Sell to a walk-in customer for cash, or to a member on credit. Undo a sale |
-| Debts | Everyone who owes money, sorted by amount. Record a payment in one click |
-| Settings | Language, text size, currency, subscription plans, backups, Excel export |
+| Dashboard | Check-ins today, active and unsubscribed counts, total debt, income today and this month. Charts of check-ins over the last 30 days and income over 12 months. Lists of members expired, ending within 7 days or with 2 sessions or fewer left, and subscribed members who haven't trained in 14+ days. Click a card to jump to that list |
+| Attendance | Front-desk check-in: type a member number, part of a name or a phone and press Enter. A coloured banner confirms it with this month's and this week's visit count and, for packages, "Session 5 of 12". It warns in orange or red if the subscription is ending or expired, the package is running out, or the player owes money. Shows today's check-ins (with undo) and this month's top attendees |
+| Members | Every member has a number (#12). Search by number, name or phone, filter by All / Active / Ending soon / Owes money / Not training. Shows visits in the last 30 days and last visit. Add, archive or delete members. Double-click a member to open their account. Right-click for quick actions |
+| Member window | Number, coloured initials, status, sessions left, age and emergency phone. Attendance stats and a month calendar (green = trained, blue = subscribed) where clicking a day adds or removes a visit. Subscriptions (with sessions used and frozen days) and account history, where every entry can be edited or deleted. Freeze, and a ready-made WhatsApp message |
+| Equipment | Products with price, cost price and stock. Sell to a walk-in customer for cash, or to a member on credit. Add stock (and record what it cost as an expense). Edit or undo a sale |
+| Debts | Everyone who owes money, sorted by amount. Record a payment or copy a WhatsApp reminder in one click |
+| Income & expenses | Pick a period (today, last 7 days, this month, last month, this year or any dates). Income split into subscriptions, equipment and debt payments; expenses by category; net profit; equipment profit; new members, subscriptions sold and check-ins. A chart of income against expenses per day or month. Add, edit and delete expenses, and edit or delete payments and sales. Export the period to Excel |
+| Settings | Language, text size, currency, subscription plans, backups, Excel export, PIN lock |
 
 **Keyboard shortcuts:** `F2` check in, `F5` refresh, `Ctrl+F` search members, `Ctrl+N` new member,
 `Delete` delete the selected member, `Enter` open the selected row, `Esc` close a window.
@@ -33,6 +36,48 @@ and Arabic** (right-to-left), and you can switch between them in Settings.
 - **Delete** permanently removes the player with all their subscriptions,
   payments and purchases. Their payments also disappear from income reports.
   Use it for mistakes or duplicates.
+
+### Session packages
+
+A plan can include a number of sessions, for example "12 sessions" valid for
+45 days. Set Sessions to 0 for an unlimited plan such as Monthly. A package
+ends when the sessions run out or the days pass, whichever comes first.
+
+- Each check-in uses one session. Undoing a check-in, or removing the day in
+  the calendar, gives it back.
+- When a player has more than one package, visits come out of the oldest
+  one first.
+- Renewing while sessions are left starts the new package today. Tick
+  "Add the unused sessions" to move what is left into the new one.
+- Running out does not block check-in. The banner turns red so you can
+  offer a renewal.
+
+### Freezing
+
+**Freeze** in the member window (or right-click a member) pauses a player who
+is injured or travelling. The subscription ends that many days later, and a
+renewal already paid for moves along with it.
+
+### Fixing mistakes
+
+Every entry can be corrected:
+
+- **Members**: Edit (number, name, phone, emergency phone, date of birth, notes).
+- **Subscriptions**: Subscriptions tab in the member window, Edit or Delete.
+  Changing the price also changes what the member owes.
+- **Payments and debts**: Account history in the member window, or the
+  Payments tab under Income & expenses.
+- **Sales**: Edit sale or Undo sale. Stock and the member's balance follow.
+- **Expenses**: Income & expenses tab.
+- **Attendance**: click the day in the member's calendar.
+
+### PIN lock
+
+Settings, PIN lock, Set PIN. After that the PIN is asked before Income &
+expenses, Settings and deleting a member, and stays unlocked until the app
+is closed or you press **Lock now**. If the PIN is forgotten, run the app once
+with `--reset-pin` (for example `SpiderTeam.exe --reset-pin` from a shortcut
+or the command prompt) to remove it.
 
 ### Attendance
 
@@ -46,7 +91,9 @@ days in the member's calendar.
 
 **Dashboard → Export to Excel** (or Settings) saves one `.xlsx` workbook.
 It has a sheet each for members, debts, subscriptions, payments, charges,
-sales, products, monthly income and attendance. Headers use the current language, and
+sales, products, monthly income, attendance and expenses. Income & expenses
+can also export a single period: a summary, plus the payments, sales and
+expenses in it. Headers use the current language, and
 Arabic exports open right-to-left. It opens in Excel 2007 or newer and in
 LibreOffice, and needs nothing extra installed.
 
@@ -92,9 +139,10 @@ From source, use `run_demo.bat` or `python -m mma_tracker --demo`.
 - It opens a separate database, `data\demo.db`. The real `data\tracker.db` is
   never opened, and no backups are made.
 - It comes with 32 sample players (English and Arabic names) in every
-  situation: training regularly, ending this week, just expired, paid but
-  stopped coming, left months ago, and never subscribed. There are also
-  12 months of payments, equipment sales (one item out of stock) and debts.
+  situation: training regularly, on session packages, ending this week, just
+  expired, paid but stopped coming, left months ago, and never subscribed.
+  There are also 12 months of payments, expenses (rent, bills, salaries),
+  equipment sales with cost prices (one item out of stock) and debts.
 - Dates are generated relative to today, so the demo always looks current.
 - An orange strip and `[DEMO]` in the title make it obvious which one is open.
 - **Settings → Reset demo data** throws away your changes and recreates the
@@ -124,6 +172,29 @@ To add a gym:
 3. Run `build.bat <name>`.
 
 To try a brand from source: `set MMA_BRAND=spider-team` then `python -m mma_tracker`.
+
+## Updating to a new version
+
+Everything the coach has entered is in the `data` folder next to the exe.
+
+1. Close the app.
+2. Unzip the new version into a new folder, such as `C:\SpiderTeam`.
+3. Copy the old `data` folder into it, so the database is at
+   `C:\SpiderTeam\data\tracker.db`.
+4. Open the new exe. It upgrades the database the first time it opens. It
+   first saves a copy of the old one in
+   `data\backups\before-upgrade-v<old version>-<date>.db`.
+5. Check that the members and the "Total owed to you" figure look right.
+   Then delete the old folder and point the desktop shortcut at the new exe.
+
+Alternatively, unzip the new version over the old folder. The zip has no
+`data` folder, so it can't overwrite the coach's data.
+
+To go back to the old version, close the app, copy the `before-upgrade-...`
+file over `data\tracker.db` and open the old exe. Anything entered after
+the upgrade is lost.
+
+Never run two copies of the app on the same `data` folder at the same time.
 
 ## Data and backups
 
@@ -161,7 +232,7 @@ CI runs the tests and builds the exe on 32-bit Python 3.8 for every push.
 
 ```
 mma_tracker/
-  db.py         schema and migrations
+  db.py         schema and migrations (backs up the database before upgrading it)
   store.py      all business logic (tested)
   backup.py     daily and manual backups
   xlsx.py       tiny stdlib-only .xlsx writer
