@@ -81,14 +81,30 @@ class ExportTests(unittest.TestCase):
     def test_export_all_sheets(self):
         path = export.export_all(self.s, os.path.join(self.tmp, "all.xlsx"))
         members = read_sheet(path, 1)
-        self.assertEqual(members[0][0], "Name")
-        self.assertEqual(members[1][:2], ["Ali", "0100"])
+        self.assertEqual(members[0][:2], ["No.", "Name"])
+        self.assertEqual(members[1][:3], ["1", "Ali", "0100"])
         self.assertIn("Active - 29 days left", members[1])
-        self.assertEqual(read_sheet(path, 2)[1], ["Ali", "0100", "300.0"])
+        self.assertEqual(read_sheet(path, 2)[1], ["1", "Ali", "0100", "300.0"])
         self.assertEqual(read_sheet(path, 6)[1][-1], "(Walk-in customer, cash)")
         attendance = read_sheet(path, 9)
         self.assertEqual(attendance[0], ["Date", "Time", "Member"])
         self.assertEqual(attendance[1][::2], ["2026-03-10", "Ali"])
+
+    def test_expenses_sheet_and_period_export(self):
+        self.s.add_expense("2026-03-02", "Rent", 3000, "March")
+        path = export.export_all(self.s, os.path.join(self.tmp, "all.xlsx"))
+        self.assertEqual(read_sheet(path, 10)[1], ["2026-03-02", "Rent", "3000.0", "March"])
+        path = export.export_period(self.s, "2026-03-01", "2026-03-31",
+                                    os.path.join(self.tmp, "march.xlsx"))
+        summary = dict((r[0], r[1]) for r in read_sheet(path, 1)[1:] if len(r) == 2)
+        self.assertEqual(summary["Total income"], "1000.0")  # 200 sub + 800 walk-in gloves
+        self.assertEqual(summary["Expenses"], "3000.0")
+        self.assertEqual(summary["Net profit"], "-2000.0")
+
+    def test_status_shows_sessions_left(self):
+        end = store_mod.today() + datetime.timedelta(days=5)
+        self.assertEqual(export.status_text(end, 3), "Active - 5 days left - 3 sessions left")
+        self.assertEqual(export.status_text(end, 1), "Active - 5 days left - 1 session left")
 
     def test_status_wording_is_singular_for_one_day(self):
         day = datetime.timedelta(days=1)
@@ -99,7 +115,7 @@ class ExportTests(unittest.TestCase):
     def test_arabic_headers(self):
         i18n.set_language("ar")
         path = export.export_all(self.s, os.path.join(self.tmp, "ar.xlsx"))
-        self.assertEqual(read_sheet(path, 1)[0][0], u"الاسم")
+        self.assertEqual(read_sheet(path, 1)[0][1], u"الاسم")
 
 
 if __name__ == "__main__":
