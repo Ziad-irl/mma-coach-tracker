@@ -25,8 +25,8 @@ class DashboardTab(Tab):
         ("active", "active_members", False, lambda app: app.show_members("active")),
         ("expired", "expired_members", False, lambda app: app.show_members("expiring")),
         ("total_debt", "total_debt", True, lambda app: app.show_tab("DebtsTab")),
-        ("income_today", "income_today", True, None),
-        ("income_month", "income_month", True, None),
+        ("income_today", "income_today", True, lambda app: app.show_tab("MoneyTab")),
+        ("income_month", "income_month", True, lambda app: app.show_tab("MoneyTab")),
     )
 
     def build(self):
@@ -112,7 +112,7 @@ class DashboardTab(Tab):
 
         rows = []
         for r in self.store.expiring(7):
-            text, tag = days_status(r["end_date"])
+            text, tag = days_status(r["end_date"], r["sessions_left"])
             rows.append((r["id"], {"name": r["name"], "phone": r["phone"], "left": text}, tag))
         self.expiring.set_rows(rows)
         self.inactive.set_rows(

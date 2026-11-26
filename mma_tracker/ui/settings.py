@@ -1,18 +1,20 @@
 import datetime
 import os
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, simpledialog, ttk
 
 from .. import __version__, backup, demo, i18n
 from ..i18n import bidi, t
+from ..store import ValidationError
 from . import dialogs
 from .app import Tab
-from .widgets import (Table, button, confirm, fmt_money, label, show_info,
+from .widgets import (Table, button, confirm, fmt_money, label, show_error, show_info,
                       side_end, side_start, toolbar)
 
 
 class SettingsTab(Tab):
     title_key = "tab_settings"
+    locked = True
 
     def build(self):
         top = ttk.Frame(self)
@@ -42,16 +44,25 @@ class SettingsTab(Tab):
         data.pack(fill=tk.X, pady=(8, 0))
         bk = ttk.LabelFrame(data, text=t("backup"), padding=8)
         bk.pack(side=side_start(), fill=tk.BOTH, expand=True, padx=(0, 8))
-        label(bk, t("auto_backup_info"), wraplength=380).pack(fill=tk.X)
+        label(bk, t("auto_backup_info"), wraplength=270).pack(fill=tk.X)
         bar = toolbar(bk, pady=(6, 0))
         button(bar, "backup_now", self.backup_now)
         button(bar, "open_data_folder", self.open_data_folder)
 
         ex = ttk.LabelFrame(data, text=t("export"), padding=8)
-        ex.pack(side=side_start(), fill=tk.BOTH, expand=True)
-        label(ex, t("export_info"), wraplength=380).pack(fill=tk.X)
+        ex.pack(side=side_start(), fill=tk.BOTH, expand=True, padx=(0, 8))
+        label(ex, t("export_info"), wraplength=250).pack(fill=tk.X)
         bar = toolbar(ex, pady=(6, 0))
         button(bar, "export_excel", lambda: self.app.export_excel(self))
+
+        sec = ttk.LabelFrame(data, text=t("security"), padding=8)
+        sec.pack(side=side_start(), fill=tk.BOTH, expand=True)
+        label(sec, t("pin_info"), wraplength=250).pack(fill=tk.X)
+        bar = toolbar(sec, pady=(6, 0))
+        button(bar, "set_pin", self.set_pin)
+        if self.app.has_pin():
+            button(bar, "remove_pin", self.remove_pin)
+            button(bar, "lock_now", self.app.lock)
 
         if self.app.demo:
             dm = ttk.LabelFrame(self, text=t("demo"), padding=8)
@@ -69,8 +80,9 @@ class SettingsTab(Tab):
         self.plans = Table(plans, [
             ("name", "name", 260, "text"),
             ("days", "days", 80, "num"),
+            ("sessions", "sessions", 100, "num"),
             ("price", "price", 110, "num"),
-        ], height=8, on_open=lambda iid: self.edit_plan())
+        ], height=6, on_open=lambda iid: self.edit_plan())
         self.plans.pack(fill=tk.BOTH, expand=True)
 
         label(self, bidi("%s %s   |   %s" % (t("version"), __version__, self.store.path)),
@@ -79,6 +91,7 @@ class SettingsTab(Tab):
     def refresh(self):
         self.plans.set_rows(
             (p["id"], {"name": p["name"], "days": p["days"],
+                       "sessions": p["sessions"] or t("unlimited"),
                        "price": fmt_money(p["price"])}, "")
             for p in self.store.list_plans())
 
@@ -95,6 +108,35 @@ class SettingsTab(Tab):
         if confirm(self, "confirm_demo_reset"):
             demo.reset(self.store)
             self.after_idle(self.app.build)
+
+    def set_pin(self):
+        pin = simpledialog.askstring(t("security"), t("new_pin"), show="*", parent=self)
+        if pin is None:
+            return
+        again = simpledialog.askstring(t("security"), t("repeat_pin"), show="*", parent=self)
+        if again is None:
+            return
+        if pin != again:
+            show_error(self, "err_pin_mismatch")
+            return
+        try:
+            self.app.set_pin(pin)
+        except ValidationError as e:
+            show_error(self, str(e))
+            return
+        show_info(self, t("pin_saved"))
+        self.after_idle(self._rebuild)  # show the Remove / Lock buttons
+
+    def remove_pin(self):
+        if confirm(self, "remove_pin"):
+            self.app.set_pin(None)
+            show_info(self, t("pin_removed"))
+            self.after_idle(self._rebuild)
+
+    def _rebuild(self):
+        app = self.app
+        app.build()
+        app.show_tab("SettingsTab")
 
     def save_currency(self):
         self.store.set_setting("currency", self.currency.get().strip())

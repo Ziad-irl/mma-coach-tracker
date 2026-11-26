@@ -1,23 +1,29 @@
 """Main window. Switching language rebuilds every widget from scratch."""
 
 import datetime
+import hashlib
 import os
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, simpledialog
 from tkinter import font as tkfont
 from tkinter import ttk
 
 from .. import brand, export, i18n
-from ..i18n import bidi, t
-from ..store import ValidationError
-from .widgets import confirm_danger, label, ordered, show_error, show_info
+from ..i18n import bidi, plain, t
+from ..store import ValidationError, member_status
+from .widgets import confirm_danger, fmt_money, label, ordered, show_error, show_info
 
 # Base font size, table row height and headline size per text-size setting.
 TEXT_SIZES = {"normal": (10, 24, 16), "large": (12, 30, 19)}
 
 
+def pin_hash(pin, salt):
+    return hashlib.sha256((salt + ":" + pin).encode("utf-8")).hexdigest()
+
+
 class Tab(ttk.Frame):
     title_key = ""
+    locked = False  # needs the PIN (if one is set) to open
 
     def __init__(self, master, app):
         ttk.Frame.__init__(self, master, padding=8)
@@ -38,6 +44,8 @@ class App(object):
         self.store = store
         self.demo = demo  # sample data in data/demo.db, never the real database
         self.member_windows = {}
+        self.unlocked = False
+        self._last_tab = None
         root.minsize(760, 520)
         root.geometry("1000x660")
         self.brand = brand.load()
@@ -96,8 +104,10 @@ class App(object):
         from .debts import DebtsTab
         from .equipment import EquipmentTab
         from .members import MembersTab
+        from .money import MoneyTab
         from .settings import SettingsTab
-        tab_classes = [DashboardTab, AttendanceTab, MembersTab, EquipmentTab, DebtsTab, SettingsTab]
+        tab_classes = [DashboardTab, AttendanceTab, MembersTab, EquipmentTab, DebtsTab,
+                       MoneyTab, SettingsTab]
 
         for child in self.root.winfo_children():
             child.destroy()
@@ -120,9 +130,52 @@ class App(object):
         self.tabs = [cls(self.notebook, self) for cls in tab_classes]
         for tab in ordered(self.tabs):
             self.notebook.add(tab, text="  %s  " % t(tab.title_key))
-        self.notebook.bind("<<NotebookTabChanged>>", lambda e: self.refresh_current())
+        self.notebook.bind("<<NotebookTabChanged>>", lambda e: self._tab_changed())
+        self._last_tab = self.tabs[0]
         self.notebook.select(self.tabs[0])
         self.refresh_current()
+
+    def _tab_changed(self):
+        tab = self.current_tab()
+        if tab.locked and not self.require_pin(self.root):
+            # Go back where we came from; that tab needs no PIN.
+            self.root.after_idle(self.notebook.select, self._last_tab or self.tabs[0])
+            return
+        self._last_tab = tab
+        tab.refresh()
+
+    # PIN -------------------------------------------------------------------
+
+    def has_pin(self):
+        return bool(self.store.get_setting("pin_hash"))
+
+    def require_pin(self, parent):
+        """True if no PIN is set, it was already entered, or it is entered now."""
+        if self.unlocked or not self.has_pin():
+            return True
+        pin = simpledialog.askstring(t("security"), t("enter_pin"), show="*", parent=parent)
+        if pin is None:
+            return False
+        if pin_hash(pin, self.store.get_setting("pin_salt", "")) != self.store.get_setting("pin_hash"):
+            show_error(parent, "wrong_pin")
+            return False
+        self.unlocked = True
+        return True
+
+    def set_pin(self, pin):
+        if pin is None:
+            self.store.set_setting("pin_hash", "")
+            return
+        if len(pin) < 4:
+            raise ValidationError("err_pin_short")
+        salt = os.urandom(8).hex()
+        self.store.set_setting("pin_salt", salt)
+        self.store.set_setting("pin_hash", pin_hash(pin, salt))
+        self.unlocked = True
+
+    def lock(self):
+        self.unlocked = False
+        self.notebook.select(self.tabs[0])
 
     def current_tab(self):
         return self.root.nametowidget(self.notebook.select())
@@ -197,7 +250,7 @@ class App(object):
 
     def delete_member(self, parent, member_id):
         member = self.store.get_member(member_id)
-        if member is None:
+        if member is None or not self.require_pin(parent):
             return False
         if not confirm_danger(parent, t("confirm_delete_member") % member["name"]):
             return False
@@ -208,15 +261,43 @@ class App(object):
         self.data_changed()
         return True
 
-    def export_excel(self, parent):
+    def reminder_message(self, member_id):
+        """Text for WhatsApp: status, sessions and what they owe."""
+        member = self.store.get_member(member_id)
+        end = self.store.member_end_date(member_id)
+        lines = [t("msg_hello") % member["name"]]
+        if member_status(end)[0] != "none":
+            status = export.status_text(end, self.store.member_sessions_left(member_id))
+            lines.append(t("msg_status") % status)
+        balance = self.store.member_balance(member_id)
+        if balance > 0:
+            lines.append(t("msg_owes") % fmt_money(balance, self.currency))
+        closing = t("msg_thanks")
+        if self.brand.name:
+            closing = "%s\n%s" % (closing, self.brand.name)
+        lines.append(closing)
+        return "\n".join(plain(line) for line in lines)
+
+    def copy_message(self, parent, member_id):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.reminder_message(member_id))
+        show_info(parent, t("message_copied"))
+
+    def export_excel(self, parent, start=None, end=None):
+        """Everything, or with start/end just that period's money."""
+        name = "MMA-%s.xlsx" % datetime.date.today().isoformat()
+        if start is not None:
+            name = "MMA-%s_%s.xlsx" % (start, end)
         path = filedialog.asksaveasfilename(
-            parent=parent, defaultextension=".xlsx",
-            initialfile="MMA-%s.xlsx" % datetime.date.today().isoformat(),
+            parent=parent, defaultextension=".xlsx", initialfile=name,
             filetypes=[("Excel", "*.xlsx")])
         if not path:
             return
         try:
-            export.export_all(self.store, path)
+            if start is not None:
+                export.export_period(self.store, start, end, path)
+            else:
+                export.export_all(self.store, path)
         except (IOError, OSError) as e:  # e.g. the file is open in Excel
             messagebox.showerror(t("error"), str(e), parent=parent)
             return

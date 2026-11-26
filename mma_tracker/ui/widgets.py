@@ -43,8 +43,9 @@ def toolbar(parent, pady=(0, 6)):
     return bar
 
 
-def button(parent, key, command, side=None):
-    b = ttk.Button(parent, text=t(key), command=command)
+def button(parent, key, command, side=None, compact=False):
+    """compact buttons are only as wide as their text (for busy toolbars)."""
+    b = ttk.Button(parent, text=t(key), command=command, width=-6 if compact else None)
     b.pack(side=side or side_start(), padx=2)
     return b
 
@@ -76,16 +77,23 @@ def fmt_last_visit(iso_date):
     return t("days_ago") % days
 
 
-def days_status(end_date):
-    """(text, tag) for a subscription end date (str/date/None)."""
+def days_status(end_date, sessions_left=None):
+    """(text, tag) for a subscription end date (str/date/None) and the
+    sessions left on a package (None = unlimited)."""
     code, days = member_status(end_date)
-    if code in ("none", "expired"):
+    if code in ("none", "expired") or (sessions_left is not None and sessions_left <= 0):
         tag = "expired"
-    elif code == "today" or days <= 7:
+    elif code == "today" or days <= 7 or (sessions_left is not None and sessions_left <= 2):
         tag = "warn"
     else:
         tag = "ok"
-    return bidi(status_text(end_date)), tag
+    return bidi(status_text(end_date, sessions_left)), tag
+
+
+def member_label(member):
+    """'#12  Ali Hassan' - the number makes namesakes easy to tell apart."""
+    number = member["number"]
+    return "#%s  %s" % (number, member["name"]) if number else member["name"]
 
 
 # ---------------------------------------------------------------- dialogs
@@ -221,12 +229,28 @@ class FormDialog(tk.Toplevel):
         self.bind("<Return>", lambda e: self._submit())
         self.bind("<Escape>", lambda e: self.destroy())
 
-    def add_field(self, key, label_key, value="", kind="text", choices=None, width=30):
-        """kind: text, money, int, date, or choice (choices = [(value, label)])."""
+    def add_field(self, key, label_key, value="", kind="text", choices=None, width=30,
+                  label_text=None):
+        """kind: text, money, int, date, optdate (may be empty), check (a
+        tick box), combo (free text with suggestions = choices) or choice
+        (choices = [(value, label)])."""
         row = len(self.fields)
-        ttk.Label(self.body, text=t(label_key)).grid(
+        text = label_text if label_text is not None else t(label_key)
+        if kind == "check":
+            var = tk.BooleanVar(self, value=bool(value))
+            widget = ttk.Checkbutton(self.body, text=text, variable=var)
+            widget.grid(row=row, column=0, columnspan=2, sticky=anchor_start(), padx=6, pady=3)
+            self.fields.append((key, kind, choices))
+            self.vars[key] = var
+            self.widgets[key] = widget
+            return widget
+        ttk.Label(self.body, text=text).grid(
             row=row, column=self._label_col, sticky=anchor_start(), padx=6, pady=3)
-        if kind == "choice":
+        if kind == "combo":
+            var = tk.StringVar(self, value=value or "")
+            widget = ttk.Combobox(self.body, values=list(choices or ()), textvariable=var,
+                                  width=width - 2, justify=justify())
+        elif kind == "choice":
             labels = [c[1] for c in choices]
             widget = ttk.Combobox(self.body, values=labels, state="readonly",
                                   width=width - 2, justify=justify())
@@ -270,6 +294,9 @@ class FormDialog(tk.Toplevel):
             if kind == "choice":
                 out[key] = self.choice_value(key)
                 continue
+            if kind == "check":
+                out[key] = bool(self.vars[key].get())
+                continue
             raw = self.vars[key].get().strip()
             if kind == "money":
                 try:
@@ -281,7 +308,10 @@ class FormDialog(tk.Toplevel):
                     out[key] = int(raw or 0)
                 except ValueError:
                     raise ValidationError("err_bad_number")
-            elif kind == "date":
+            elif kind in ("date", "optdate"):
+                if kind == "optdate" and not raw:
+                    out[key] = ""
+                    continue
                 try:
                     out[key] = parse_date(raw)
                 except ValueError:

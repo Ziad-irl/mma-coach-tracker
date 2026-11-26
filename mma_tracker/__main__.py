@@ -1,4 +1,4 @@
-"""Start the app: python -m mma_tracker [--demo]"""
+"""Start the app: python -m mma_tracker [--demo] [--reset-pin]"""
 
 import sys
 import tkinter as tk
@@ -26,6 +26,8 @@ def main():
             demo.seed(store)
     else:
         store = Store()
+        if "--reset-pin" in sys.argv[1:]:  # forgotten PIN
+            store.set_setting("pin_hash", "")
         try:
             backup.daily_backup(store)
         except Exception:  # a failed backup must never stop the coach working

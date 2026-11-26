@@ -10,7 +10,7 @@ from ..store import member_status
 from .app import Tab
 from .visuals import Banner, ui_font
 from .widgets import (Table, button, days_status, fmt_last_visit, fmt_money, justify,
-                      label, side_end, side_start, toolbar)
+                      label, member_label, side_end, side_start, toolbar)
 
 MAX_RESULTS = 60
 
@@ -37,8 +37,9 @@ class AttendanceTab(Tab):
         button(bar, "check_in", self.check_in_selected)
         button(bar, "open", self.open_selected)
         self.results = Table(left, [
-            ("name", "name", 200, "text"),
-            ("status", "status", 170, "text"),
+            ("number", "number", 50, "num"),
+            ("name", "name", 190, "text"),
+            ("status", "status", 220, "text"),
             ("last", "last_visit", 110, "text"),
         ], height=12, on_open=lambda iid: self.check_in(int(iid)))
         self.results.pack(fill=tk.BOTH, expand=True)
@@ -48,7 +49,8 @@ class AttendanceTab(Tab):
         self.today_count.pack(fill=tk.X)
         self.today = Table(right, [
             ("time", "time", 60, "text"),
-            ("name", "name", 200, "text"),
+            ("number", "number", 45, "num"),
+            ("name", "name", 170, "text"),
         ], height=9, on_open=lambda iid: self.app.open_member(int(iid)))
         self.today.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
         tbar = toolbar(right, pady=(4, 8))
@@ -96,8 +98,9 @@ class AttendanceTab(Tab):
         self._job = None
         rows = []
         for m in self.store.list_members(self.search.get())[:MAX_RESULTS]:
-            text, tag = days_status(m["end_date"])
-            rows.append((m["id"], {"name": m["name"], "status": text,
+            text, tag = days_status(m["end_date"], m["sessions_left"])
+            rows.append((m["id"], {"number": m["number"] or "", "name": m["name"],
+                                   "status": text,
                                    "last": fmt_last_visit(m["last_visit"])}, tag))
         self.results.set_rows(rows)
         children = self.results.tree.get_children()
@@ -107,7 +110,8 @@ class AttendanceTab(Tab):
     def refresh_today(self):
         rows = self.store.attendance_on()
         self.today_count.configure(text=bidi("%s: %d" % (t("checked_in_today"), len(rows))))
-        self.today.set_rows((r["member_id"], {"time": r["checked_at"], "name": r["name"]}, "")
+        self.today.set_rows((r["member_id"], {"time": r["checked_at"], "number": r["number"] or "",
+                                              "name": r["name"]}, "")
                             for r in rows)
         first = datetime.date.today().replace(day=1)
         self.top.set_rows((r["id"], {"name": r["name"], "visits": r["visits"]}, "")
@@ -132,12 +136,22 @@ class AttendanceTab(Tab):
         end = self.store.member_end_date(member_id)
         balance = self.store.member_balance(member_id)
 
-        lines = [t("checked_in_ok" if added else "already_checked_in") % member["name"],
-                 t("checkin_counts") % (stats["month"], stats["week"])]
+        left = self.store.member_sessions_left(member_id)
+        counts = t("checkin_counts") % (stats["month"], stats["week"])
+        package = self.store.package_for_day(member_id)
+        if package is not None:
+            counts = bidi("%s   |   %s" % (counts, t("session_of") % (
+                package["used"], package["sessions"])))
+        lines = [t("checked_in_ok" if added else "already_checked_in") % member_label(member),
+                 counts]
         code, days = member_status(end)
         warnings = []
-        if code != "active" or days <= 7:
-            warnings.append(t("warn_subscription") % status_text(end))
+        if code == "expired" and self.store.package_used_up(member_id):
+            warnings.append(t("warn_no_sessions"))
+        elif left == 0 and code == "today":
+            warnings.append(t("last_session"))
+        elif code != "active" or days <= 7 or (left is not None and left <= 2):
+            warnings.append(t("warn_subscription") % status_text(end, left))
         if balance > 0:
             warnings.append(t("warn_owes") % fmt_money(balance, self.app.currency))
         if warnings:

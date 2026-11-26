@@ -36,19 +36,22 @@ def background(widget):
 # ------------------------------------------------------------------ chart
 
 class BarChart(tk.Canvas):
-    """Vertical bars with a hover read-out. Redraws itself on resize."""
+    """Vertical bars with a hover read-out. Redraws itself on resize.
+    Points may carry a second value, drawn as a bar in colour2 beside it."""
 
-    def __init__(self, parent, height=150, colour="#1f6fb2", fmt=str, label_every=1):
+    def __init__(self, parent, height=150, colour="#1f6fb2", fmt=str, label_every=1,
+                 colour2=RED):
         tk.Canvas.__init__(self, parent, height=height, highlightthickness=0,
                            bg="white", bd=0)
         self.colour = colour
+        self.colour2 = colour2
         self.fmt = fmt
         self.label_every = label_every
         self.points = []
         self.bind("<Configure>", lambda e: self.redraw())
 
     def set_data(self, points):
-        """points: [(label, value)] oldest first."""
+        """points: [(label, value)] or [(label, value, value2)], oldest first."""
         self.points = ordered(points)
         self.redraw()
 
@@ -60,25 +63,33 @@ class BarChart(tk.Canvas):
         small = ui_font(8)
         top, bottom, side = 22, 20, 8
         n = len(self.points)
-        peak = max(v for _l, v in self.points) or 1
+        pairs = len(self.points[0]) > 2
+        peak = max(max(p[1:]) for p in self.points) or 1
         slot = float(w - 2 * side) / n
         bar = max(slot * 0.7, 2)
         self.create_line(side, h - bottom, w - side, h - bottom, fill=GRID)
         self.readout = self.create_text(w / 2, 4, anchor="n", text="", font=ui_font(9, "bold"),
                                         fill="#333333")
         newest = 0 if i18n.is_rtl() else n - 1
-        for i, (label, value) in enumerate(self.points):
+        for i, point in enumerate(self.points):
+            label, values = point[0], point[1:]
             x0 = side + i * slot + (slot - bar) / 2
-            bar_h = (h - top - bottom) * value / float(peak)
-            colour = self.colour if i == newest else self._tint(self.colour)
-            item = self.create_rectangle(x0, h - bottom - max(bar_h, 1), x0 + bar,
-                                         h - bottom, fill=colour, outline="")
-            text = "%s:  %s" % (label, self.fmt(value))
-            self.tag_bind(item, "<Enter>", lambda e, s=text: self.itemconfigure(self.readout, text=s))
-            self.tag_bind(item, "<Leave>", lambda e: self.itemconfigure(self.readout, text=""))
-            if n <= 12 and value:
-                self.create_text(x0 + bar / 2, h - bottom - bar_h - 2, anchor="s",
-                                 text=self.fmt(value), font=small, fill="#555555")
+            text = "%s:  %s" % (label, "  /  ".join(self.fmt(v) for v in values))
+            width = bar / len(values)
+            for j, value in enumerate(values):
+                colour = self.colour if j == 0 else self.colour2
+                if i != newest and not pairs:
+                    colour = self._tint(colour)
+                bar_h = (h - top - bottom) * max(value, 0) / float(peak)
+                bx = x0 + j * width
+                item = self.create_rectangle(bx, h - bottom - max(bar_h, 1), bx + width,
+                                             h - bottom, fill=colour, outline="")
+                self.tag_bind(item, "<Enter>",
+                              lambda e, s=text: self.itemconfigure(self.readout, text=s))
+                self.tag_bind(item, "<Leave>", lambda e: self.itemconfigure(self.readout, text=""))
+                if n <= 12 and value and not pairs:
+                    self.create_text(bx + width / 2, h - bottom - bar_h - 2, anchor="s",
+                                     text=self.fmt(value), font=small, fill="#555555")
             if (n - 1 - i if i18n.is_rtl() else i) % self.label_every == 0 or i == newest:
                 self.create_text(x0 + bar / 2, h - bottom + 3, anchor="n",
                                  text=label, font=small, fill=MUTED)

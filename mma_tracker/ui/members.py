@@ -8,8 +8,8 @@ from . import dialogs
 from .app import Tab
 from .visuals import Avatar, MonthCalendar
 from .widgets import (Table, button, center, confirm, days_status, fmt_last_visit,
-                      fmt_money, label, ordered, show_error, side_end, side_start,
-                      toolbar)
+                      fmt_money, label, member_label, ordered, show_info, side_end,
+                      side_start, toolbar)
 
 FILTERS = ("all", "active", "expiring", "owing", "inactive")
 INACTIVE_DAYS = 14
@@ -27,6 +27,7 @@ def matches(status_filter, member):
     if status_filter == "owing":
         return member["balance"] > 0
     code, days = member_status(member["end_date"])
+    left = member["sessions_left"]
     if status_filter == "inactive":
         cutoff = (datetime.date.today() - datetime.timedelta(days=INACTIVE_DAYS)).isoformat()
         return code in ("active", "today") and (
@@ -34,7 +35,7 @@ def matches(status_filter, member):
     if status_filter == "active":
         return code in ("active", "today")
     if status_filter == "expiring":
-        return code != "active" or days <= 7
+        return code != "active" or days <= 7 or (left is not None and left <= 2)
     return True
 
 
@@ -66,11 +67,12 @@ class MembersTab(Tab):
                    command=lambda: self.on_selected(self.delete)).pack(side=side_end(), padx=2)
 
         self.table = Table(self, [
-            ("name", "name", 190, "text"),
-            ("phone", "phone", 110, "text"),
-            ("end", "end_date", 90, "text"),
-            ("status", "status", 170, "text"),
-            ("visits", "visits_30", 100, "num"),
+            ("number", "number", 45, "num"),
+            ("name", "name", 165, "text"),
+            ("phone", "phone", 100, "text"),
+            ("end", "end_date", 85, "text"),
+            ("status", "status", 285, "text"),
+            ("visits", "visits_30", 75, "num"),
             ("last", "last_visit", 95, "text"),
             ("balance", "balance", 80, "num"),
         ], height=18, on_open=lambda iid: self.app.open_member(int(iid)),
@@ -101,11 +103,11 @@ class MembersTab(Tab):
         for m in self.store.list_members(self.search.get(), self.show_archived.get()):
             if not matches(status_filter, m):
                 continue
-            text, tag = days_status(m["end_date"])
+            text, tag = days_status(m["end_date"], m["sessions_left"])
             if m["archived"]:
                 text, tag = "%s (%s)" % (text, t("archived")), "muted"
             rows.append((m["id"], {
-                "name": m["name"], "phone": m["phone"],
+                "number": m["number"] or "", "name": m["name"], "phone": m["phone"],
                 "end": m["end_date"] or "", "status": text,
                 "visits": m["visits_30"] or "", "last": fmt_last_visit(m["last_visit"]),
                 "balance": fmt_money(m["balance"]) if m["balance"] else "",
@@ -135,6 +137,9 @@ class MembersTab(Tab):
         menu.add_command(label=t("sell"),
                          command=lambda: self.app.run(self, dialogs.sell_form, self,
                                                       self.store, member_id=member_id))
+        menu.add_command(label=t("freeze"), command=lambda: freeze(self.app, self, member_id))
+        menu.add_command(label=t("copy_message"),
+                         command=lambda: self.app.copy_message(self, member_id))
         menu.add_separator()
         archived = bool(member["archived"])
         menu.add_command(label=t("unarchive" if archived else "archive"),
@@ -171,6 +176,18 @@ class MembersTab(Tab):
 
     def delete(self, member_id):
         self.app.delete_member(self, member_id)
+
+
+def freeze(app, parent, member_id):
+    days = app.run(parent, dialogs.freeze_form, parent, app.store, member_id)
+    if days:
+        show_info(parent, t("freeze_done") % days)
+
+
+def sessions_cell(sub):
+    if sub["sessions"] is None:
+        return t("unlimited")
+    return "%d / %d" % (sub["used"], sub["sessions"])
 
 
 class MemberWindow(tk.Toplevel):
@@ -217,11 +234,14 @@ class MemberWindow(tk.Toplevel):
         button(manage, "edit", self.edit, side=side_end())
 
         bar = toolbar(body, pady=8)
-        button(bar, "check_in_today", self.check_in)
-        button(bar, "new_subscription", self.subscribe)
-        button(bar, "record_payment", self.pay)
-        button(bar, "add_debt", self.add_debt)
-        button(bar, "sell", self.sell)
+        for key, command in (("check_in_today", self.check_in),
+                             ("new_subscription", self.subscribe),
+                             ("record_payment", self.pay), ("add_debt", self.add_debt),
+                             ("sell", self.sell),
+                             ("freeze", lambda: freeze(self.app, self, self.member_id))):
+            button(bar, key, command, compact=True)
+        button(bar, "copy_message", lambda: self.app.copy_message(self, self.member_id),
+               side=side_end(), compact=True)
 
         stats = ttk.Frame(body)
         stats.pack(fill=tk.X, pady=(0, 8))
@@ -249,23 +269,27 @@ class MemberWindow(tk.Toplevel):
         tabs.select(att)
 
         self.subs = Table(subs, [
-            ("plan", "plan", 200, "text"),
-            ("start", "start", 100, "text"),
-            ("end", "end_date", 100, "text"),
+            ("plan", "plan", 180, "text"),
+            ("start", "start", 95, "text"),
+            ("end", "end_date", 95, "text"),
+            ("sessions", "sessions", 90, "text"),
+            ("frozen", "frozen", 70, "num"),
             ("price", "price", 90, "num"),
-        ], height=8)
+        ], height=8, on_open=lambda iid: self.edit_subscription())
         self.subs.pack(fill=tk.BOTH, expand=True)
         sbar = toolbar(subs, pady=(4, 0))
+        button(sbar, "edit", self.edit_subscription)
         button(sbar, "delete", self.delete_subscription, side=side_end())
 
         self.hist = Table(hist, [
             ("date", "date", 100, "text"),
-            ("type", "type", 90, "text"),
-            ("desc", "description", 300, "text"),
+            ("type", "type", 170, "text"),
+            ("desc", "description", 260, "text"),
             ("amount", "amount", 100, "num"),
-        ], height=8)
+        ], height=8, on_open=lambda iid: self.edit_entry())
         self.hist.pack(fill=tk.BOTH, expand=True)
         hbar = toolbar(hist, pady=(4, 0))
+        button(hbar, "edit_entry", self.edit_entry)
         button(hbar, "delete_entry", self.delete_entry, side=side_end())
 
         self.refresh()
@@ -282,14 +306,22 @@ class MemberWindow(tk.Toplevel):
             self.close()
             return
         self.member = m
-        self.title(m["name"])
+        self.title(member_label(m))
         self.avatar.show(m["name"])
-        self.name_label.configure(text=m["name"])
+        self.name_label.configure(text=bidi(member_label(m)))
         end = self.store.member_end_date(self.member_id)
-        status, tag = days_status(end)
+        status, tag = days_status(end, self.store.member_sessions_left(self.member_id))
         colours = {"ok": "#1b7f3b", "warn": "#b36b00", "expired": "#b00020"}
         self.status_label.configure(text=status, foreground=colours.get(tag, ""))
-        parts = [m["phone"], "%s: %s" % (t("end_date"), end or "-"), m["notes"]]
+        parts = [m["phone"]]
+        if m["emergency_phone"]:
+            parts.append("%s: %s" % (t("emergency_short"), m["emergency_phone"]))
+        if m["birth_date"]:
+            born = datetime.date.fromisoformat(m["birth_date"])
+            today = datetime.date.today()
+            parts.append(t("age") % (today.year - born.year
+                                     - ((today.month, today.day) < (born.month, born.day))))
+        parts += ["%s: %s" % (t("end_date"), end or "-"), m["notes"]]
         self.info_label.configure(text=bidi("   |   ".join(p for p in parts if p)))
         balance = self.store.member_balance(self.member_id)
         self.balance_label.configure(
@@ -299,15 +331,19 @@ class MemberWindow(tk.Toplevel):
 
         self.subs.set_rows(
             (s["id"], {"plan": s["plan_name"], "start": s["start_date"],
-                       "end": s["end_date"], "price": fmt_money(s["price"])}, "")
+                       "end": s["end_date"], "sessions": sessions_cell(s),
+                       "frozen": s["frozen_days"] or "", "price": fmt_money(s["price"])}, "")
             for s in self.store.list_subscriptions(self.member_id))
 
         rows = []
         for h in self.store.member_history(self.member_id):
             is_charge = h["type"] == "charge"
+            kind = {"sub": t("type_sub"), "sale": t("type_sale"),
+                    "other": t("type_other")}.get(h["kind"], "")
             rows.append(("%s%d" % (h["type"][0], h["id"]), {
                 "date": h["on_date"],
-                "type": t("type_charge" if is_charge else "type_payment"),
+                "type": bidi("%s - %s" % (t("type_charge" if is_charge else "type_payment"),
+                                          kind)),
                 "desc": h["description"],
                 "amount": fmt_money(h["amount"] if is_charge else -h["amount"]),
             }, "expired" if is_charge else "ok"))
@@ -363,25 +399,58 @@ class MemberWindow(tk.Toplevel):
         self.store.set_member_archived(self.member_id, not archived)
         self.app.data_changed()
 
+    def edit_subscription(self):
+        iid = self.subs.require_selected()
+        if iid is not None:
+            self.app.run(self, dialogs.edit_subscription_form, self, self.store, int(iid))
+
     def delete_subscription(self):
         iid = self.subs.require_selected()
         if iid is not None and confirm(self, "confirm_delete"):
             self.store.delete_subscription(int(iid))
             self.app.data_changed()
 
-    def delete_entry(self):
+    def _selected_entry(self):
+        """("payment", id), ("other", charge id), ("sub", sub id) or ("sale", sale id)."""
         iid = self.hist.require_selected()
         if iid is None:
+            return None, None
+        entry_id = int(iid[1:])
+        if iid[0] == "p":
+            return "payment", entry_id
+        charge = self.store.get_charge(entry_id)
+        if charge is None:
+            return None, None
+        if charge["kind"] == "sub":
+            sub = self.store.subscription_for_charge(entry_id)
+            if sub:
+                return "sub", sub["id"]
+        if charge["kind"] == "sale":
+            sale = self.store.sale_for_charge(entry_id)
+            if sale:
+                return "sale", sale["id"]
+        return "other", entry_id
+
+    def edit_entry(self):
+        kind, entry_id = self._selected_entry()
+        forms = {"payment": dialogs.edit_payment_form, "other": dialogs.edit_debt_form,
+                 "sub": dialogs.edit_subscription_form, "sale": dialogs.edit_sale_form}
+        if kind in forms:
+            self.app.run(self, forms[kind], self, self.store, entry_id)
+
+    def delete_entry(self):
+        kind, entry_id = self._selected_entry()
+        if kind is None:
             return
-        kind, entry_id = iid[0], int(iid[1:])
-        if kind == "c":
-            charge = self.store.get_charge(entry_id)
-            if charge is not None and charge["kind"] != "other":
-                show_error(self, "cannot_delete_linked")
-                return
-        if not confirm(self, "confirm_delete"):
+        question = {"sub": "confirm_delete_linked_sub",
+                    "sale": "confirm_delete_linked_sale"}.get(kind, "confirm_delete")
+        if not confirm(self, question):
             return
-        if kind == "c":
+        if kind == "sub":
+            self.store.delete_subscription(entry_id)
+        elif kind == "sale":
+            self.store.delete_sale(entry_id)
+        elif kind == "other":
             self.store.delete_charge(entry_id)
         else:
             self.store.delete_payment(entry_id)
